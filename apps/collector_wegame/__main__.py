@@ -25,7 +25,7 @@ def _queue_ids(value: str) -> set[int]:
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="lolhistory-collector", description="Windows WeGame 数据采集器")
+    root = argparse.ArgumentParser(prog="lolranks-collector", description="Windows WeGame 数据采集器")
     sub = root.add_subparsers(dest="command")
     crawl = sub.add_parser("crawl", help="采集并向共享目录导出数据包")
     crawl.add_argument("--cookies", required=True)

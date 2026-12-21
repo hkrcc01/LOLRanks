@@ -3,13 +3,13 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lolhistory"
+name = "lolranks"
 version = "1.0.0"
 description = "Windows WeGame 采集器与 Ubuntu TrueSkill 排行榜系统"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "LOLhistory contributors" }]
+authors = [{ name = "LOLRanks contributors" }]
 keywords = ["league-of-legends", "wegame", "crawler", "leaderboard", "sqlite"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -23,9 +23,9 @@ collector = ["requests>=2.31.0", "mitmproxy>=10.0.0"]
 build = ["pyinstaller>=6.0"]
 
 [project.scripts]
-lolhistory-collector = "apps.collector_wegame.__main__:main"
-lolhistory-leaderboard = "apps.leaderboard.__main__:main"
-lolhistory-mock = "tools.mock_collector.__main__:main"
+lolranks-collector = "apps.collector_wegame.__main__:main"
+lolranks-leaderboard = "apps.leaderboard.__main__:main"
+lolranks-mock = "tools.mock_collector.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["apps*", "contracts*", "tools*"]

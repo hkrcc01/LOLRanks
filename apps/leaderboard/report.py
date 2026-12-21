@@ -348,7 +348,7 @@ def _report_html(
 <section id="insights"><div class="section-head"><div><h2>04 分布与趋势</h2><p>从分布、相关关系和活跃日期三个角度检查榜单。</p></div></div><div class="charts"><article class="chart-card"><h3>保守分分布</h3><p>看玩家是否形成明显梯队。</p>{_histogram_svg([float(row["skill_score"]) for row in rows])}</article><article class="chart-card"><h3>输出与胜率</h3><p>点位仅表示相关性，不表示因果。</p>{_scatter_svg(rows)}</article><article class="chart-card"><h3>近期对局量</h3><p>最多展示最近14个有数据的日期。</p>{_volume_svg(day_counts)}</article></div></section>
 <section id="players"><div class="section-head"><div><h2>05 顶尖玩家速览</h2><p>雷达图表示入榜玩家中的指标百分位，不是原始数值。</p></div></div><div class="profiles">{''.join(profile_cards) if profile_cards else '<p>暂无玩家画像。</p>'}</div></section>
 <section id="method"><div class="section-head"><div><h2>方法与解读边界</h2><p>报告的可信度来自可重建、可校验和明确的统计口径。</p></div></div><div class="method"><article><h3>排名规则</h3><ul><li>按对局时间顺序重放 TrueSkill。</li><li>评分只使用队伍组成和胜负。</li><li>主榜展示保守分 μ - 3σ。</li><li>近10场评分变化是短期状态，不是独立评级。</li></ul></article><article><h3>指标边界</h3><ul><li>KDA = (击杀 + 助攻) / max(死亡, 1)。</li><li>DPM、GPM、CSPM和视野均按对局时长归一化。</li><li>不同位置存在天然指标差异，专项榜不等于综合实力。</li><li>各大区独立评分，不做严格的跨区比较。</li></ul></article></div></section>
-</div><footer><span>LOLHistory · 离线排行榜报告</span><span>完整数据见同目录 CSV；可使用浏览器“打印”导出 PDF。</span></footer></main></body></html>'''
+</div><footer><span>LOLRanks · 离线排行榜报告</span><span>完整数据见同目录 CSV；可使用浏览器“打印”导出 PDF。</span></footer></main></body></html>'''
 
 
 def generate_report(

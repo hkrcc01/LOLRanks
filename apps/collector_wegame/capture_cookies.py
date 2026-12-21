@@ -206,7 +206,7 @@ def _write_pac_file(port: int) -> str:
         '    return "DIRECT";\n'
         "}\n"
     )
-    pac_dir = Path(tempfile.gettempdir()) / "lolhistory"
+    pac_dir = Path(tempfile.gettempdir()) / "lolranks"
     pac_dir.mkdir(parents=True, exist_ok=True)
     pac_path = pac_dir / "proxy.pac"
     pac_path.write_text(content, encoding="utf-8")
@@ -418,7 +418,7 @@ def run_capture(output: str = "cookies.json",
 
     # ── 3. 提示用户登录 WeGame ──
     print("=" * 60)
-    print("  LOLhistory Cookie 抓包工具")
+    print("  LOLRanks Cookie 抓包工具")
     print("=" * 60)
     print()
     print(f"  [OK] 代理已开启 (127.0.0.1:{port})")

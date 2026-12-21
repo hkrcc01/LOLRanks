@@ -44,7 +44,7 @@ def _print_reports(bundles: list[ReportBundle]) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="lolhistory-leaderboard", description="Ubuntu 离线排行榜报告系统")
+    root = argparse.ArgumentParser(prog="lolranks-leaderboard", description="Ubuntu 离线排行榜报告系统")
     sub = root.add_subparsers(dest="command")
 
     load = sub.add_parser("import", help="导入 Windows 采集器或 Mock 生成的数据包")

@@ -1,4 +1,4 @@
-# LOLHistory
+# LOLRanks
 
 未知模式玩家数据采集与离线排行榜报告。
 
@@ -91,7 +91,7 @@ py -m apps.collector_wegame crawl `
   --cookies cookies.json `
   --areas 艾欧尼亚,黑色玫瑰 `
   --queue-id <真实的未知模式QueueID> `
-  --output D:\LOLHistoryExchange\inbox
+  --output D:\LOLRanksExchange\inbox
 ```
 
 `queue-id=9999` 仅是 Mock 数据的测试占位值，不是对真实未知模式的结论。

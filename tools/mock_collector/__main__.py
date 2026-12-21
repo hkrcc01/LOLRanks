@@ -12,7 +12,7 @@ from .generator import generate_matches
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="lolhistory-mock", description="生成排行榜测试数据包")
+    parser = argparse.ArgumentParser(prog="lolranks-mock", description="生成排行榜测试数据包")
     sub = parser.add_subparsers(dest="command")
     generate = sub.add_parser("generate")
     generate.add_argument("output", help="数据包输出目录")
