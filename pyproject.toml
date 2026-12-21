@@ -4,33 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lolhistory"
-dynamic = ["version"]
-description = "英雄联盟对局历史导出与分析工具（WeGame API，无需客户端）"
+version = "1.0.0"
+description = "Windows WeGame 采集器与 Ubuntu TrueSkill 排行榜系统"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "LOLhistory contributors" }]
-keywords = ["league-of-legends", "wegame", "match-history", "sqlite", "visualization"]
+keywords = ["league-of-legends", "wegame", "crawler", "leaderboard", "sqlite"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
-    "Operating System :: Microsoft :: Windows",
     "Environment :: Console",
-    "Environment :: Win32 (MS Windows)",
 ]
-dependencies = [
-    "requests>=2.31.0",
-    "mitmproxy>=10.0.0",
-]
+dependencies = []
 
 [project.optional-dependencies]
+collector = ["requests>=2.31.0", "mitmproxy>=10.0.0"]
 build = ["pyinstaller>=6.0"]
 
 [project.scripts]
-lolhistory = "lolhistory.__main__:main"
+lolhistory-collector = "apps.collector_wegame.__main__:main"
+lolhistory-leaderboard = "apps.leaderboard.__main__:main"
+lolhistory-mock = "tools.mock_collector.__main__:main"
 
-[tool.setuptools]
-packages = ["lolhistory"]
-
-[tool.setuptools.dynamic]
-version = { attr = "lolhistory.__version__" }
+[tool.setuptools.packages.find]
+include = ["apps*", "contracts*", "tools*"]

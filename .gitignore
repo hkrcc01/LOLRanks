@@ -11,6 +11,10 @@ cookies.json
 
 # Generated output files
 output/
+data/
+exchange/
+sample_data/
+reports/
 *.csv
 *.db
 *.db-shm
@@ -19,14 +23,6 @@ report*.html
 TODO_*
 /test_*.py
 /wegame-api-export/
-
-# Demo 生成物：源码与示例报告入库，数据库为可再生文件
-!demo/demo_generate_data.py
-!demo/demo_report.html
-
-# assets 下的临时截图（本地素材，不入库）
-/assets/PixPin_*
-/assets/Snipaste_*
 
 # IDE settings
 .vscode/
