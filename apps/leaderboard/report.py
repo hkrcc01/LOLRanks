@@ -204,38 +204,120 @@ def _radar_svg(scores: list[int]) -> str:
     )
 
 
-def _category_cards(
-    rows: list[dict[str, object]], report_ranks: dict[str, int], top_n: int
-) -> str:
-    metrics: list[tuple[str, str, Callable[[float], str]]] = [
-        ("综合实力", "skill_score", lambda value: _number(value, 2)),
-        ("胜率", "win_rate", _percent),
-        ("分均输出", "dpm", lambda value: _number(value, 0)),
-        ("参团率", "kill_participation", _percent),
-        ("分均经济", "gpm", lambda value: _number(value, 0)),
-        ("分均视野", "vision_pm", lambda value: _number(value, 2)),
+def _streak(results: list[int]) -> int:
+    """返回当前连胜（正数）或连败（负数）的场数。"""
+    if not results:
+        return 0
+    outcome = results[0]
+    length = 0
+    for result in results:
+        if result != outcome:
+            break
+        length += 1
+    return length if outcome else -length
+
+
+def _streak_text(value: float) -> str:
+    streak = int(value)
+    if streak > 0:
+        return f"{streak} 连胜"
+    if streak < 0:
+        return f"{abs(streak)} 连败"
+    return "—"
+
+
+def _category_cards(rows: list[dict[str, object]]) -> str:
+    metric = tuple[str, str, Callable[[float], str], bool]
+    groups: list[tuple[str, str, list[metric]]] = [
+        (
+            "战斗表现",
+            "击杀参与、生存和对局荣誉",
+            [
+                ("KDA", "kda", lambda value: _number(value, 2), True),
+                ("场均击杀", "avg_kills", lambda value: _number(value, 2), True),
+                ("场均助攻", "avg_assists", lambda value: _number(value, 2), True),
+                ("生存能力", "avg_deaths", lambda value: f"{_number(value, 2)} 死亡", False),
+                ("MVP 率", "mvp_rate", _percent, True),
+            ],
+        ),
+        (
+            "输出能力",
+            "伤害规模、团队贡献与经济转化",
+            [
+                ("分均输出", "dpm", lambda value: _number(value, 0), True),
+                ("团队伤害占比", "damage_share", _percent, True),
+                ("伤害经济转化", "damage_gold_efficiency", lambda value: _number(value, 2), True),
+                ("稳定输出指数", "output_stability", lambda value: _number(value, 0), True),
+                ("队内输出第一率", "top_damage_rate", _percent, True),
+            ],
+        ),
+        (
+            "发育能力",
+            "经济、补刀与英雄使用广度",
+            [
+                ("分均经济", "gpm", lambda value: _number(value, 0), True),
+                ("分均补刀", "cspm", lambda value: _number(value, 2), True),
+                ("团队经济占比", "gold_share", _percent, True),
+                ("团队补刀占比", "cs_share", _percent, True),
+                ("英雄池", "champion_pool", lambda value: f"{int(value)} 个", True),
+            ],
+        ),
+        (
+            "团队贡献",
+            "参团、视野、控制和承伤",
+            [
+                ("参团率", "kill_participation", _percent, True),
+                ("分均视野", "vision_pm", lambda value: _number(value, 2), True),
+                ("团队视野占比", "vision_share", _percent, True),
+                ("分均控制", "cc_pm", lambda value: _number(value, 2), True),
+                ("团队承伤占比", "damage_taken_share", _percent, True),
+            ],
+        ),
+        (
+            "状态与稳定性",
+            "近期状态、样本规模和表现波动",
+            [
+                ("近 10 场胜率", "recent_win_rate", _percent, True),
+                ("当前连胜", "current_win_streak", _streak_text, True),
+                ("近 10 场评分变化", "rating_trend", lambda value: f"{value:+.2f}", True),
+                ("参赛场次", "games", lambda value: f"{int(value)} 场", True),
+                ("稳定 KDA 指数", "kda_stability", lambda value: _number(value, 2), True),
+            ],
+        ),
     ]
-    cards = []
-    limit = min(5, top_n)
-    for title, key, formatter in metrics:
-        ordered = sorted(
-            rows,
-            key=lambda row: (float(row[key]), int(row["games"])),
-            reverse=True,
-        )[:limit]
-        items = "".join(
-            '<li><span class="cat-rank">{rank}</span><span class="cat-name">{name}</span>'
-            '<span class="cat-value">{value}</span></li>'.format(
-                rank=report_ranks[str(row["player_id"])],
-                name=html.escape(str(row["display_name"])),
-                value=formatter(float(row[key])),
+    group_html = []
+    for group_index, (group_title, description, metrics) in enumerate(groups, 1):
+        cards = []
+        for title, key, formatter, descending in metrics:
+            if descending:
+                ordered = sorted(
+                    rows,
+                    key=lambda row: (float(row[key]), int(row["games"])),
+                    reverse=True,
+                )[:10]
+            else:
+                ordered = sorted(
+                    rows,
+                    key=lambda row: (float(row[key]), -int(row["games"])),
+                )[:10]
+            items = "".join(
+                '<li><span class="cat-rank">{rank}</span><span class="cat-name">{name}</span>'
+                '<span class="cat-value">{value}</span></li>'.format(
+                    rank=rank,
+                    name=html.escape(str(row["display_name"])),
+                    value=formatter(float(row[key])),
+                )
+                for rank, row in enumerate(ordered, 1)
             )
-            for row in ordered
+            cards.append(
+                f'<article class="category"><h4>{title}</h4><ol>{items or "<li>暂无数据</li>"}</ol></article>'
+            )
+        group_html.append(
+            '<article class="specialty-group">'
+            f'<div class="specialty-title"><span>{group_index:02d}</span><div><h3>{group_title}</h3>'
+            f'<p>{description}</p></div></div><div class="categories">{"".join(cards)}</div></article>'
         )
-        cards.append(
-            f'<article class="category"><h3>{title}</h3><ol>{items or "<li>暂无数据</li>"}</ol></article>'
-        )
-    return "".join(cards)
+    return "".join(group_html)
 
 
 def _report_html(
@@ -252,7 +334,6 @@ def _report_html(
     trends: dict[str, float],
     day_counts: list[tuple[str, int]],
 ) -> str:
-    report_ranks = {str(row["player_id"]): index for index, row in enumerate(rows, 1)}
     metric_values = {
         key: [float(row[key]) for row in rows]
         for key in ("dpm", "gpm", "kill_participation", "vision_pm", "avg_deaths")
@@ -329,13 +410,14 @@ def _report_html(
 .summary{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}}.stat{{padding:20px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(155deg,#fff,#f7f9fb)}}.stat small{{color:var(--muted)}}.stat b{{display:block;font-size:26px;margin-top:6px;color:var(--navy)}}
 .scope{{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin-top:16px}}.note{{padding:20px 22px;border-radius:12px;background:var(--soft);border-left:4px solid var(--blue)}}.note h3{{margin:0 0 8px}}.note p{{margin:5px 0;color:var(--muted)}}.quality{{border-left-color:var(--cyan)}}
 .table-wrap{{overflow:auto;border:1px solid var(--line);border-radius:12px}}table{{width:100%;border-collapse:collapse;min-width:1050px}}th{{font-size:12px;color:var(--muted);background:#f5f7fa;text-align:right;padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}}th:nth-child(2),td:nth-child(2){{text-align:left}}td{{text-align:right;padding:12px;border-bottom:1px solid #edf0f4;white-space:nowrap}}tbody tr:last-child td{{border-bottom:0}}tbody tr:hover{{background:#f7faff}}td small,.player small,.primary small{{display:block;color:var(--muted);font-size:11px}}.rank{{display:inline-grid;place-items:center;min-width:27px;height:27px;border-radius:8px;background:#edf1f5;font-weight:800}}.rank-1{{background:#f5d88e}}.rank-2{{background:#dce4ea}}.rank-3{{background:#e7c2a3}}.primary{{font-weight:800;color:var(--blue)}}.trend{{font-weight:700}}.up{{color:var(--green)}}.down{{color:var(--red)}}.flat{{color:var(--muted)}}
-.categories{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}.category{{border:1px solid var(--line);border-radius:12px;padding:17px}}.category h3{{margin:0 0 12px}}.category ol{{list-style:none;padding:0;margin:0}}.category li{{display:grid;grid-template-columns:30px 1fr auto;gap:8px;padding:8px 0;border-top:1px solid #edf0f4}}.cat-rank{{font-weight:800;color:var(--gold)}}.cat-value{{font-weight:700}}
+.specialty-groups{{display:grid;gap:22px}}.specialty-group{{border:1px solid var(--line);border-radius:14px;padding:20px;background:#fbfcfe}}.specialty-title{{display:flex;align-items:center;gap:12px;margin-bottom:15px}}.specialty-title>span{{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:var(--navy);color:white;font-weight:900}}.specialty-title h3{{margin:0;color:var(--navy);font-size:19px}}.specialty-title p{{margin:1px 0 0;color:var(--muted);font-size:12px}}.categories{{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}}.category{{border:1px solid var(--line);border-radius:10px;padding:14px;background:white}}.category h4{{margin:0 0 10px;font-size:14px}}.category ol{{list-style:none;padding:0;margin:0}}.category li{{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px;padding:7px 0;border-top:1px solid #edf0f4;font-size:12px}}.cat-rank{{font-weight:800;color:var(--gold)}}.cat-name{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}.cat-value{{font-weight:700;white-space:nowrap}}
 .charts{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}.chart-card{{border:1px solid var(--line);border-radius:12px;padding:16px}}.chart-card h3{{margin:0}}.chart-card p{{margin:3px 0;color:var(--muted);font-size:12px}}.chart{{width:100%;height:auto;margin-top:8px}}.axis{{stroke:#bdc8d5;stroke-width:1}}.bars rect{{fill:#2f6fed}}.points circle{{fill:#10a5a5;opacity:.78;stroke:white;stroke-width:1.5}}.chart-labels text,.axis-title{{font-size:10px;fill:#718096}}.chart-empty{{height:220px;display:grid;place-items:center;color:var(--muted)}}
 .profiles{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}}.profile{{border:1px solid var(--line);border-radius:12px;overflow:hidden}}.profile-head{{display:flex;gap:10px;padding:15px 15px 4px}}.profile-rank{{font-size:18px;font-weight:900;color:var(--gold)}}.profile h3{{margin:0}}.profile p{{margin:2px 0;color:var(--muted);font-size:11px}}.radar{{width:100%;height:160px}}.radar-grid polygon,.radar-grid line{{fill:none;stroke:#d9e1e9;stroke-width:1}}.radar-data{{fill:#2f6fed33;stroke:#2f6fed;stroke-width:2}}.radar-labels text{{font-size:10px;fill:#66758a}}.profile-metrics{{display:grid;grid-template-columns:1fr 1fr;background:var(--soft)}}.profile-metrics span{{padding:10px;border:1px solid white;color:var(--muted);font-size:10px}}.profile-metrics b{{display:block;color:var(--ink);font-size:14px}}
 .method{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}.method article{{padding:20px;border:1px solid var(--line);border-radius:12px}}.method h3{{margin-top:0}}.method ul{{margin:0;padding-left:20px;color:var(--muted)}}footer{{padding:24px 60px;background:#102a43;color:#b8cad9;display:flex;justify-content:space-between;gap:24px}}
+@media(max-width:1180px){{.categories{{grid-template-columns:repeat(3,1fr)}}}}
 @media(max-width:1000px){{.summary{{grid-template-columns:repeat(3,1fr)}}.charts,.categories{{grid-template-columns:1fr 1fr}}.profiles{{grid-template-columns:repeat(2,1fr)}}}}
-@media(max-width:680px){{.page{{width:100%;margin:0;box-shadow:none}}.cover{{padding:44px 24px;min-height:500px}}h1{{font-size:34px}}.cover-meta{{left:24px;bottom:38px;flex-direction:column;gap:8px}}.toc,.content{{padding-left:20px;padding-right:20px}}.summary,.scope,.charts,.categories,.profiles,.method{{grid-template-columns:1fr}}footer{{padding:24px 20px;display:block}}}}
-@media print{{body{{background:white}}.page{{width:100%;margin:0;box-shadow:none}}.toc{{display:none}}.cover{{min-height:265mm;break-after:page}}.content{{padding:24px}}section{{break-inside:auto}}.stat,.note,.category,.chart-card,.profile,.method article{{break-inside:avoid}}.profiles{{grid-template-columns:repeat(3,1fr)}}a{{color:inherit}}}}
+@media(max-width:680px){{.page{{width:100%;margin:0;box-shadow:none}}.cover{{padding:44px 24px;min-height:500px}}h1{{font-size:34px}}.cover-meta{{left:24px;bottom:38px;flex-direction:column;gap:8px}}.toc,.content{{padding-left:20px;padding-right:20px}}.summary,.scope,.charts,.categories,.profiles,.method{{grid-template-columns:1fr}}.specialty-group{{padding:14px}}footer{{padding:24px 20px;display:block}}}}
+@media print{{body{{background:white}}.page{{width:100%;margin:0;box-shadow:none}}.toc{{display:none}}.cover{{min-height:265mm;break-after:page}}.content{{padding:24px}}section{{break-inside:auto}}.stat,.note,.category,.chart-card,.profile,.method article{{break-inside:avoid}}.categories{{grid-template-columns:repeat(3,1fr)}}.specialty-group{{break-before:page}}.specialty-group:first-child{{break-before:auto}}.profiles{{grid-template-columns:repeat(3,1fr)}}a{{color:inherit}}}}
 </style></head><body><main class="page">
 <header class="cover"><div class="eyebrow">LOL UNKNOWN MODE · OFFLINE REPORT</div><h1>{html.escape(area_name)}<br>未知模式排行榜报告</h1><p class="lead">用胜负驱动的 TrueSkill 衡量长期实力，用输出、发育、参团与视野解释玩家表现。评分与表现指标分离，避免因位置差异直接修正主排名。</p><div class="cover-meta"><span>大区<b>{html.escape(area_name)} · {html.escape(area_network)}</b></span><span>数据期间<b>{_date(summary["first_match"])} — {_date(summary["last_match"])}</b></span><span>生成时间<b>{generated.astimezone().strftime("%Y-%m-%d %H:%M")}</b></span></div></header>
 <nav class="toc"><a href="#overview">01 数据摘要</a><a href="#ranking">02 综合排行</a><a href="#categories">03 专项榜单</a><a href="#insights">04 分布与趋势</a><a href="#players">05 顶尖玩家</a><a href="#method">说明</a></nav>
@@ -344,10 +426,10 @@ def _report_html(
 <article class="stat"><small>收录对局</small><b>{int(summary["matches"]):,}</b></article><article class="stat"><small>观测玩家</small><b>{all_player_count:,}</b></article><article class="stat"><small>正式入榜</small><b>{len(rows):,}</b></article><article class="stat"><small>参赛记录</small><b>{int(summary["participants"]):,}</b></article><article class="stat"><small>最低场次</small><b>{min_games}</b></article></div>
 <div class="scope"><article class="note"><h3>统计范围</h3><p>Queue ID：{html.escape(queue_text)}</p><p>时间：{_date(summary["first_match"], True)} 至 {_date(summary["last_match"], True)}</p><p>主表展示前 {top_n} 名，完整排名见附带 CSV。</p></article><article class="note quality"><h3>数据质量</h3><p>{html.escape(warning_html)}</p><p>{insufficient} 名玩家因不足 {min_games} 场未进入正式榜单。</p><p>重复批次与重复对局在导入时去重。</p></article></div></section>
 <section id="ranking"><div class="section-head"><div><h2>02 综合排行</h2><p>主顺序为 TrueSkill 保守分 μ - 3σ；近10场仅作状态解释。</p></div></div><div class="table-wrap"><table><thead><tr><th>#</th><th>玩家</th><th>保守分</th><th>场次</th><th>胜-负</th><th>胜率</th><th>KDA</th><th>参团率</th><th>DPM</th><th>近期胜率</th><th>近10场评分</th></tr></thead><tbody>{''.join(table_rows) if table_rows else '<tr><td colspan="11">暂无达到入榜门槛的玩家</td></tr>'}</tbody></table></div></section>
-<section id="categories"><div class="section-head"><div><h2>03 专项榜单</h2><p>表现榜用于解释玩家特点，不反向修正综合评分。</p></div></div><div class="categories">{_category_cards(rows, report_ranks, top_n)}</div></section>
+<section id="categories"><div class="section-head"><div><h2>03 专项榜单</h2><p>五类共 25 项指标，每项展示前 10 名；用于解释玩家特点，不反向修正综合评分。</p></div></div><div class="specialty-groups">{_category_cards(rows)}</div></section>
 <section id="insights"><div class="section-head"><div><h2>04 分布与趋势</h2><p>从分布、相关关系和活跃日期三个角度检查榜单。</p></div></div><div class="charts"><article class="chart-card"><h3>保守分分布</h3><p>看玩家是否形成明显梯队。</p>{_histogram_svg([float(row["skill_score"]) for row in rows])}</article><article class="chart-card"><h3>输出与胜率</h3><p>点位仅表示相关性，不表示因果。</p>{_scatter_svg(rows)}</article><article class="chart-card"><h3>近期对局量</h3><p>最多展示最近14个有数据的日期。</p>{_volume_svg(day_counts)}</article></div></section>
 <section id="players"><div class="section-head"><div><h2>05 顶尖玩家速览</h2><p>雷达图表示入榜玩家中的指标百分位，不是原始数值。</p></div></div><div class="profiles">{''.join(profile_cards) if profile_cards else '<p>暂无玩家画像。</p>'}</div></section>
-<section id="method"><div class="section-head"><div><h2>方法与解读边界</h2><p>报告的可信度来自可重建、可校验和明确的统计口径。</p></div></div><div class="method"><article><h3>排名规则</h3><ul><li>按对局时间顺序重放 TrueSkill。</li><li>评分只使用队伍组成和胜负。</li><li>主榜展示保守分 μ - 3σ。</li><li>近10场评分变化是短期状态，不是独立评级。</li></ul></article><article><h3>指标边界</h3><ul><li>KDA = (击杀 + 助攻) / max(死亡, 1)。</li><li>DPM、GPM、CSPM和视野均按对局时长归一化。</li><li>不同位置存在天然指标差异，专项榜不等于综合实力。</li><li>各大区独立评分，不做严格的跨区比较。</li></ul></article></div></section>
+<section id="method"><div class="section-head"><div><h2>方法与解读边界</h2><p>报告的可信度来自可重建、可校验和明确的统计口径。</p></div></div><div class="method"><article><h3>排名规则</h3><ul><li>按对局时间顺序重放 TrueSkill。</li><li>评分只使用队伍组成和胜负。</li><li>主榜展示保守分 μ - 3σ。</li><li>近10场评分变化是短期状态，不是独立评级。</li></ul></article><article><h3>指标边界</h3><ul><li>KDA = (击杀 + 助攻) / max(死亡, 1)。</li><li>DPM、GPM、CSPM、视野和控制均按对局时长归一化。</li><li>稳定指数使用原指标 ÷ (1 + 变异系数)，同时考虑水平和波动。</li><li>团队占比按每场本队总量计算后取平均；并列第一均计入第一场次。</li><li>不同位置存在天然指标差异，专项榜不等于综合实力。</li><li>各大区独立评分，不做严格的跨区比较。</li></ul></article></div></section>
 </div><footer><span>LOLRanks · 离线排行榜报告</span><span>完整数据见同目录 CSV；可使用浏览器“打印”导出 PDF。</span></footer></main></body></html>'''
 
 
@@ -427,8 +509,7 @@ def generate_report(
         """,
         (area_id,),
     ):
-        if len(recent[str(row["player_id"])]) < 10:
-            recent[str(row["player_id"])].append(int(row["win"]))
+        recent[str(row["player_id"])].append(int(row["win"]))
 
     history: dict[str, list[float]] = defaultdict(list)
     for row in db.execute(
@@ -444,6 +525,23 @@ def generate_report(
         player_id: scores[0] - scores[min(9, len(scores) - 1)]
         for player_id, scores in history.items() if scores
     }
+
+    for row in rows:
+        player_id = str(row["player_id"])
+        games = max(int(row["games"]), 1)
+        recent_results = recent.get(player_id, [])[:10]
+        current_streak = _streak(recent.get(player_id, []))
+        row["recent_win_rate"] = (
+            sum(recent_results) / len(recent_results) if recent_results else 0.0
+        )
+        row["current_streak"] = current_streak
+        row["current_win_streak"] = max(current_streak, 0)
+        row["rating_trend"] = trends.get(player_id, 0.0)
+        row["top_damage_rate"] = int(row["top_damage_games"]) / games
+        row["top_kp_rate"] = int(row["top_kp_games"]) / games
+        row["top_vision_rate"] = int(row["top_vision_games"]) / games
+        row["output_stability"] = float(row["dpm"]) / (1 + float(row["dpm_cv"]))
+        row["kda_stability"] = float(row["kda"]) / (1 + float(row["kda_cv"]))
 
     day_counter = Counter(
         _date(row[0])
@@ -485,20 +583,30 @@ def generate_report(
         "报告名次", "大区ID", "玩家ID", "玩家名", "TrueSkill保守分", "mu", "sigma",
         "场次", "胜场", "负场", "胜率", "击杀", "死亡", "助攻", "KDA", "场均击杀",
         "场均死亡", "场均助攻", "参团率", "DPM", "伤害占比", "分均承伤", "GPM",
-        "CSPM", "分均视野", "分均控制", "英雄池", "MVP", "SVP", "近十场胜率", "近十场评分变化", "最后对局",
+        "CSPM", "分均视野", "分均控制", "伤害经济转化", "团队经济占比",
+        "团队补刀占比", "团队承伤占比", "团队视野占比", "KDA变异系数",
+        "DPM变异系数", "MVP率", "SVP率", "队内输出第一场次", "队内输出第一率",
+        "队内参团第一场次", "队内参团第一率", "队内视野第一场次", "队内视野第一率",
+        "稳定输出指数", "稳定KDA指数", "英雄池", "MVP", "SVP", "近十场胜率",
+        "当前连胜负", "近十场评分变化", "最后对局",
     ]
 
     def leaderboard_values(index: int, row: dict[str, object]) -> list[object]:
         player_id = str(row["player_id"])
-        recent_results = recent.get(player_id, [])
+        recent_results = recent.get(player_id, [])[:10]
         return [
             index, area_id, player_id, row["display_name"], row["skill_score"], row["mu"], row["sigma"],
             row["games"], row["wins"], row["losses"], row["win_rate"], row["kills"], row["deaths"],
             row["assists"], row["kda"], row["avg_kills"], row["avg_deaths"], row["avg_assists"],
             row["kill_participation"], row["dpm"], row["damage_share"], row["damage_taken_pm"],
-            row["gpm"], row["cspm"], row["vision_pm"], row["cc_pm"], row["champion_pool"],
-            row["mvps"], row["svps"], sum(recent_results) / len(recent_results) if recent_results else 0,
-            trends.get(player_id, 0), _date(float(row["last_match_at"]), True),
+            row["gpm"], row["cspm"], row["vision_pm"], row["cc_pm"],
+            row["damage_gold_efficiency"], row["gold_share"], row["cs_share"],
+            row["damage_taken_share"], row["vision_share"], row["kda_cv"], row["dpm_cv"],
+            row["mvp_rate"], row["svp_rate"], row["top_damage_games"], row["top_damage_rate"],
+            row["top_kp_games"], row["top_kp_rate"], row["top_vision_games"], row["top_vision_rate"],
+            row["output_stability"], row["kda_stability"], row["champion_pool"], row["mvps"],
+            row["svps"], sum(recent_results) / len(recent_results) if recent_results else 0,
+            row["current_streak"], trends.get(player_id, 0), _date(float(row["last_match_at"]), True),
         ]
 
     _atomic_csv(
@@ -541,7 +649,7 @@ def generate_report(
     )
 
     manifest = {
-        "report_version": "1.0",
+        "report_version": "1.1",
         "generated_at": generated.isoformat(timespec="seconds"),
         "area": {"id": area.id, "name": area.name, "network": area.network, "code": area.code},
         "filters": {"min_games": min_games, "top_n_in_html": top_n, "queue_ids": queue_ids},
@@ -555,6 +663,9 @@ def generate_report(
         "method": {
             "primary_ranking": "TrueSkill conservative score (mu - 3*sigma)",
             "performance_metrics_affect_rating": False,
+            "specialty_groups": [
+                "combat", "output", "development", "teamwork", "form_and_stability"
+            ],
             "cross_area_comparison": False,
         },
     }

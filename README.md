@@ -43,13 +43,21 @@ Excel 打开。
 - 数据摘要：大区、数据期间、对局数、玩家数、入榜门槛。
 - 数据质量：队伍/参赛人数异常、挂机、提前投降和样本不足。
 - 综合榜：TrueSkill 保守分、胜率、KDA、参团率、DPM、近期状态。
-- 专项榜：综合实力、胜率、输出、参团、经济和视野。
+- 专项榜：按战斗、输出、发育、团队、状态与稳定性分为五组，共 25 项
+  TOP 10 榜单。
 - 分析图：评分分布、输出与胜率、对局量趋势。
 - 顶尖玩家：百分位雷达图和核心指标。
 - 方法说明：排名规则、指标口径和跨区比较边界。
 
-排行榜 CSV 另外包含场均击杀/死亡/助攻、伤害占比、分均承伤、GPM、
-CSPM、分均视野、分均控制、英雄池、MVP/SVP 和最后对局时间。
+排行榜 CSV 另外包含场均击杀/死亡/助攻、伤害/经济/补刀/承伤/视野的
+团队占比、伤害经济转化、KDA 与 DPM 变异系数、MVP/SVP 率、队内输出/
+参团/视野第一率、稳定指数、当前连胜负和最后对局时间。
+
+专项指标的组织方式参考了 LeagueAkari 的
+[参赛者标准化字段](https://github.com/LeagueAkari/LeagueAkari/blob/47fe03d1d05299901276ca87f0cf0cb9a6819cb6/src/shared/data-adapter/match-history/participants.ts)
+和[聚合分析类型](https://github.com/LeagueAkari/LeagueAkari/blob/47fe03d1d05299901276ca87f0cf0cb9a6819cb6/src/shared/data-adapter/analysis/player/types/aggregated.ts)。
+这里只借鉴统计维度，没有复用它的数据接口或实现；Windows 端仍以本项目原有的
+WeGame 请求边界为唯一真实数据入口。
 
 ## 报告命令
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from statistics import fmean, pstdev
 
 from .database import now_iso
 from .skill import Rating, TrueSkill
@@ -28,6 +29,16 @@ class PlayerStats:
     cspm_sum: float = 0.0
     vision_pm_sum: float = 0.0
     cc_pm_sum: float = 0.0
+    damage_gold_efficiency_sum: float = 0.0
+    gold_share_sum: float = 0.0
+    cs_share_sum: float = 0.0
+    damage_taken_share_sum: float = 0.0
+    vision_share_sum: float = 0.0
+    match_kdas: list[float] = field(default_factory=list)
+    match_dpms: list[float] = field(default_factory=list)
+    top_damage_games: int = 0
+    top_kp_games: int = 0
+    top_vision_games: int = 0
     champions: set[int] = field(default_factory=set)
     last_match_at: float = 0.0
 
@@ -42,6 +53,13 @@ def _match_rows(db: sqlite3.Connection, area_id: int, match_id: str) -> list[sql
         """,
         (area_id, match_id),
     ).fetchall()
+
+
+def _coefficient_of_variation(values: list[float]) -> float:
+    if len(values) < 2:
+        return 0.0
+    mean = fmean(values)
+    return pstdev(values) / mean if mean else 0.0
 
 
 def rebuild_ratings(db: sqlite3.Connection, min_games: int = 1) -> int:
@@ -107,10 +125,28 @@ def rebuild_ratings(db: sqlite3.Connection, min_games: int = 1) -> int:
 
     team_kills: dict[tuple[int, str, int], int] = defaultdict(int)
     team_damage: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_gold: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_cs: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_damage_taken: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_vision: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_max_damage: dict[tuple[int, str, int], int] = defaultdict(int)
+    team_max_vision: dict[tuple[int, str, int], int] = defaultdict(int)
     for row in participant_rows:
         key = (int(row["area_id"]), str(row["match_id"]), int(row["team_id"]))
         team_kills[key] += int(row["kills"])
         team_damage[key] += int(row["damage_to_champions"])
+        team_gold[key] += int(row["gold_earned"])
+        team_cs[key] += int(row["minions_killed"])
+        team_damage_taken[key] += int(row["damage_taken"])
+        team_vision[key] += int(row["vision_score"])
+        team_max_damage[key] = max(team_max_damage[key], int(row["damage_to_champions"]))
+        team_max_vision[key] = max(team_max_vision[key], int(row["vision_score"]))
+
+    team_max_kp: dict[tuple[int, str, int], float] = defaultdict(float)
+    for row in participant_rows:
+        key = (int(row["area_id"]), str(row["match_id"]), int(row["team_id"]))
+        participation = (int(row["kills"]) + int(row["assists"])) / max(team_kills[key], 1)
+        team_max_kp[key] = max(team_max_kp[key], participation)
 
     stats: dict[tuple[int, str], PlayerStats] = {}
     for row in participant_rows:
@@ -134,14 +170,31 @@ def rebuild_ratings(db: sqlite3.Connection, min_games: int = 1) -> int:
         kills = int(row["kills"])
         assists = int(row["assists"])
         damage = int(row["damage_to_champions"])
-        item.kp_sum += (kills + assists) / max(team_kills[team_key], 1)
-        item.dpm_sum += damage / minutes
+        deaths = int(row["deaths"])
+        gold = int(row["gold_earned"])
+        cs = int(row["minions_killed"])
+        damage_taken = int(row["damage_taken"])
+        vision = int(row["vision_score"])
+        participation = (kills + assists) / max(team_kills[team_key], 1)
+        dpm = damage / minutes
+        item.kp_sum += participation
+        item.dpm_sum += dpm
         item.damage_share_sum += damage / max(team_damage[team_key], 1)
-        item.damage_taken_pm_sum += int(row["damage_taken"]) / minutes
-        item.gpm_sum += int(row["gold_earned"]) / minutes
-        item.cspm_sum += int(row["minions_killed"]) / minutes
-        item.vision_pm_sum += int(row["vision_score"]) / minutes
+        item.damage_taken_pm_sum += damage_taken / minutes
+        item.gpm_sum += gold / minutes
+        item.cspm_sum += cs / minutes
+        item.vision_pm_sum += vision / minutes
         item.cc_pm_sum += int(row["cc_seconds"]) / minutes
+        item.damage_gold_efficiency_sum += damage / max(gold, 1)
+        item.gold_share_sum += gold / max(team_gold[team_key], 1)
+        item.cs_share_sum += cs / max(team_cs[team_key], 1)
+        item.damage_taken_share_sum += damage_taken / max(team_damage_taken[team_key], 1)
+        item.vision_share_sum += vision / max(team_vision[team_key], 1)
+        item.match_kdas.append((kills + assists) / max(deaths, 1))
+        item.match_dpms.append(dpm)
+        item.top_damage_games += int(damage > 0 and damage == team_max_damage[team_key])
+        item.top_kp_games += int(participation > 0 and participation == team_max_kp[team_key])
+        item.top_vision_games += int(vision > 0 and vision == team_max_vision[team_key])
 
     db.execute("DELETE FROM ratings")
     qualified: dict[int, list[tuple[str, PlayerStats, Rating]]] = defaultdict(list)
@@ -168,10 +221,17 @@ def rebuild_ratings(db: sqlite3.Connection, min_games: int = 1) -> int:
                     games, wins, losses, win_rate, kills, deaths, assists, kda,
                     avg_kills, avg_deaths, avg_assists, kill_participation,
                     dpm, damage_share, damage_taken_pm, gpm, cspm, vision_pm,
-                    cc_pm, champion_pool, mvps, svps, last_match_at, updated_at
+                    cc_pm, damage_gold_efficiency, gold_share, cs_share,
+                    damage_taken_share, vision_share, kda_cv, dpm_cv,
+                    mvp_rate, svp_rate, top_damage_games, top_kp_games,
+                    top_vision_games, champion_pool, mvps, svps,
+                    last_match_at, updated_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?
                 )
                 """,
                 (
@@ -201,6 +261,18 @@ def rebuild_ratings(db: sqlite3.Connection, min_games: int = 1) -> int:
                     item.cspm_sum / games,
                     item.vision_pm_sum / games,
                     item.cc_pm_sum / games,
+                    item.damage_gold_efficiency_sum / games,
+                    item.gold_share_sum / games,
+                    item.cs_share_sum / games,
+                    item.damage_taken_share_sum / games,
+                    item.vision_share_sum / games,
+                    _coefficient_of_variation(item.match_kdas),
+                    _coefficient_of_variation(item.match_dpms),
+                    item.mvps / games,
+                    item.svps / games,
+                    item.top_damage_games,
+                    item.top_kp_games,
+                    item.top_vision_games,
                     len(item.champions),
                     item.mvps,
                     item.svps,

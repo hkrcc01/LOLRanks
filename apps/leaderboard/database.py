@@ -102,6 +102,18 @@ CREATE TABLE IF NOT EXISTS ratings (
     cspm               REAL NOT NULL,
     vision_pm          REAL NOT NULL,
     cc_pm              REAL NOT NULL,
+    damage_gold_efficiency REAL NOT NULL,
+    gold_share         REAL NOT NULL,
+    cs_share           REAL NOT NULL,
+    damage_taken_share REAL NOT NULL,
+    vision_share       REAL NOT NULL,
+    kda_cv             REAL NOT NULL,
+    dpm_cv             REAL NOT NULL,
+    mvp_rate           REAL NOT NULL,
+    svp_rate           REAL NOT NULL,
+    top_damage_games   INTEGER NOT NULL,
+    top_kp_games       INTEGER NOT NULL,
+    top_vision_games   INTEGER NOT NULL,
     champion_pool      INTEGER NOT NULL,
     mvps               INTEGER NOT NULL,
     svps               INTEGER NOT NULL,
@@ -125,6 +137,21 @@ CREATE INDEX IF NOT EXISTS idx_participants_player ON participants(area_id, play
 CREATE INDEX IF NOT EXISTS idx_ratings_rank ON ratings(area_id, rank_no);
 """
 
+RATING_MIGRATIONS: dict[str, str] = {
+    "damage_gold_efficiency": "REAL NOT NULL DEFAULT 0",
+    "gold_share": "REAL NOT NULL DEFAULT 0",
+    "cs_share": "REAL NOT NULL DEFAULT 0",
+    "damage_taken_share": "REAL NOT NULL DEFAULT 0",
+    "vision_share": "REAL NOT NULL DEFAULT 0",
+    "kda_cv": "REAL NOT NULL DEFAULT 0",
+    "dpm_cv": "REAL NOT NULL DEFAULT 0",
+    "mvp_rate": "REAL NOT NULL DEFAULT 0",
+    "svp_rate": "REAL NOT NULL DEFAULT 0",
+    "top_damage_games": "INTEGER NOT NULL DEFAULT 0",
+    "top_kp_games": "INTEGER NOT NULL DEFAULT 0",
+    "top_vision_games": "INTEGER NOT NULL DEFAULT 0",
+}
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -138,7 +165,13 @@ def connect(path: str | Path) -> sqlite3.Connection:
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
-    db.execute("PRAGMA user_version=1")
+    existing_columns = {
+        str(row[1]) for row in db.execute("PRAGMA table_info(ratings)")
+    }
+    for name, definition in RATING_MIGRATIONS.items():
+        if name not in existing_columns:
+            db.execute(f"ALTER TABLE ratings ADD COLUMN {name} {definition}")
+    db.execute("PRAGMA user_version=2")
     db.commit()
     return db
 

@@ -130,10 +130,22 @@ class PipelineTests(unittest.TestCase):
             db = connect(db_path)
             try:
                 ranks = db.execute(
-                    "SELECT rank_no, skill_score FROM ratings WHERE area_id=1 ORDER BY rank_no"
+                    """
+                    SELECT rank_no, skill_score, damage_gold_efficiency,
+                           gold_share, cs_share, damage_taken_share, vision_share,
+                           kda_cv, dpm_cv, mvp_rate, svp_rate, top_damage_games
+                    FROM ratings WHERE area_id=1 ORDER BY rank_no
+                    """
                 ).fetchall()
                 self.assertEqual([row["rank_no"] for row in ranks], list(range(1, 13)))
                 self.assertGreaterEqual(ranks[0]["skill_score"], ranks[-1]["skill_score"])
+                self.assertGreater(ranks[0]["damage_gold_efficiency"], 0)
+                for key in ("gold_share", "cs_share", "damage_taken_share", "vision_share"):
+                    self.assertGreaterEqual(ranks[0][key], 0)
+                    self.assertLessEqual(ranks[0][key], 1)
+                for key in ("kda_cv", "dpm_cv", "mvp_rate", "svp_rate"):
+                    self.assertGreaterEqual(ranks[0][key], 0)
+                self.assertGreaterEqual(ranks[0]["top_damage_games"], 0)
             finally:
                 db.close()
 
@@ -158,6 +170,13 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("艾欧尼亚", page)
             self.assertIn("综合排行", page)
             self.assertIn("专项榜单", page)
+            self.assertIn("战斗表现", page)
+            self.assertIn("输出能力", page)
+            self.assertIn("发育能力", page)
+            self.assertIn("团队贡献", page)
+            self.assertIn("状态与稳定性", page)
+            self.assertIn("伤害经济转化", page)
+            self.assertIn("队内输出第一率", page)
             self.assertIn("数据质量", page)
             self.assertNotIn("fetch(", page)
             self.assertNotIn("/api/", page)
@@ -165,12 +184,16 @@ class PipelineTests(unittest.TestCase):
             with bundle.leaderboard_csv.open(encoding="utf-8-sig", newline="") as stream:
                 leaderboard = list(csv.reader(stream))
             self.assertEqual(leaderboard[0][0], "报告名次")
+            self.assertIn("DPM变异系数", leaderboard[0])
+            self.assertIn("稳定输出指数", leaderboard[0])
+            self.assertIn("当前连胜负", leaderboard[0])
             self.assertEqual(len(leaderboard), 13)
             with bundle.matches_csv.open(encoding="utf-8-sig", newline="") as stream:
                 match_rows = list(csv.reader(stream))
             self.assertEqual(len(match_rows), 181)
 
             manifest = json.loads(bundle.manifest.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["report_version"], "1.1")
             self.assertEqual(manifest["area"]["id"], 1)
             self.assertEqual(manifest["players"]["qualified"], 12)
             self.assertEqual(len(manifest["files"]), 3)
