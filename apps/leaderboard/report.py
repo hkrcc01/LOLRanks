@@ -82,8 +82,14 @@ def _number(value: float, digits: int = 1) -> str:
 def _percentile(values: list[float], value: float) -> int:
     if not values:
         return 0
-    below_or_equal = sum(candidate <= value for candidate in values)
-    return round(below_or_equal / len(values) * 100)
+    below = sum(candidate < value for candidate in values)
+    equal = sum(math.isclose(candidate, value) for candidate in values)
+    return round((below + equal / 2) / len(values) * 100)
+
+
+def _chart_label(value: object, limit: int = 11) -> str:
+    text = str(value)
+    return text if len(text) <= limit else f"{text[:limit - 1]}…"
 
 
 def _linear_points(values: list[float], left: float, right: float) -> list[float]:
@@ -226,12 +232,16 @@ def _streak_text(value: float) -> str:
     return "—"
 
 
-def _category_cards(rows: list[dict[str, object]]) -> str:
-    metric = tuple[str, str, Callable[[float], str], bool]
-    groups: list[tuple[str, str, list[metric]]] = [
+MetricSpec = tuple[str, str, Callable[[float], str], bool]
+SpecialtyGroup = tuple[str, str, str, list[MetricSpec]]
+
+
+def _specialty_groups() -> list[SpecialtyGroup]:
+    return [
         (
             "战斗表现",
             "击杀参与、生存和对局荣誉",
+            "#c95757",
             [
                 ("KDA", "kda", lambda value: _number(value, 2), True),
                 ("场均击杀", "avg_kills", lambda value: _number(value, 2), True),
@@ -243,6 +253,7 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
         (
             "输出能力",
             "伤害规模、团队贡献与经济转化",
+            "#2f6fed",
             [
                 ("分均输出", "dpm", lambda value: _number(value, 0), True),
                 ("团队伤害占比", "damage_share", _percent, True),
@@ -254,6 +265,7 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
         (
             "发育能力",
             "经济、补刀与英雄使用广度",
+            "#d79b28",
             [
                 ("分均经济", "gpm", lambda value: _number(value, 0), True),
                 ("分均补刀", "cspm", lambda value: _number(value, 2), True),
@@ -265,6 +277,7 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
         (
             "团队贡献",
             "参团、视野、控制和承伤",
+            "#10a5a5",
             [
                 ("参团率", "kill_participation", _percent, True),
                 ("分均视野", "vision_pm", lambda value: _number(value, 2), True),
@@ -276,6 +289,7 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
         (
             "状态与稳定性",
             "近期状态、样本规模和表现波动",
+            "#7a5af8",
             [
                 ("近 10 场胜率", "recent_win_rate", _percent, True),
                 ("当前连胜", "current_win_streak", _streak_text, True),
@@ -285,27 +299,131 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
             ],
         ),
     ]
+
+
+def _ordered_metric_rows(
+    rows: list[dict[str, object]], key: str, descending: bool, limit: int
+) -> list[dict[str, object]]:
+    if descending:
+        return sorted(
+            rows,
+            key=lambda row: (float(row[key]), int(row["games"])),
+            reverse=True,
+        )[:limit]
+    return sorted(
+        rows,
+        key=lambda row: (float(row[key]), -int(row["games"])),
+    )[:limit]
+
+
+def _ranking_bar_svg(
+    rows: list[dict[str, object]], metric: MetricSpec, color: str
+) -> str:
+    title, key, formatter, descending = metric
+    ordered = _ordered_metric_rows(rows, key, descending, 8)
+    if not ordered:
+        return '<div class="chart-empty">暂无可视化数据</div>'
+    values = [float(row[key]) for row in ordered]
+    low, high = min(values), max(values)
+    chart_rows = []
+    for index, (row, value) in enumerate(zip(ordered, values), 1):
+        score = 1.0 if math.isclose(low, high) else (
+            (value - low) / (high - low) if descending else (high - value) / (high - low)
+        )
+        width = 108 + score * 382
+        y = 29 + (index - 1) * 32
+        full_name = html.escape(str(row["display_name"]))
+        name = html.escape(_chart_label(row["display_name"]))
+        chart_rows.append(
+            f'<text class="specialty-label" x="126" y="{y + 14}" text-anchor="end">{index}. {name}</text>'
+            f'<rect class="specialty-track" x="140" y="{y}" width="490" height="20" rx="5" />'
+            f'<rect class="specialty-bar" x="140" y="{y}" width="{width:.1f}" height="20" rx="5" fill="{color}">'
+            f'<title>{full_name} · {title} {html.escape(formatter(value))}</title></rect>'
+            f'<text class="specialty-value" x="642" y="{y + 14}">{html.escape(formatter(value))}</text>'
+        )
+    height = 42 + len(ordered) * 32
+    return (
+        f'<svg class="specialty-chart" data-chart="specialty-ranking" viewBox="0 0 700 {height}" '
+        f'role="img" aria-label="{html.escape(title)}前八名横向条形图">'
+        f'{"".join(chart_rows)}</svg>'
+    )
+
+
+def _specialty_heatmap_svg(rows: list[dict[str, object]]) -> str:
+    groups = _specialty_groups()
+    visible = rows[:10]
+    if not visible:
+        return '<div class="chart-empty">暂无可视化数据</div>'
+    group_scores: dict[tuple[str, str], int] = {}
+    for group_title, _, _, metrics in groups:
+        for row in visible:
+            percentiles = []
+            for _, key, _, descending in metrics:
+                values = [float(candidate[key]) for candidate in rows]
+                score = _percentile(values, float(row[key]))
+                percentiles.append(score if descending else max(0, 100 - score))
+            group_scores[(str(row["player_id"]), group_title)] = round(
+                sum(percentiles) / len(percentiles)
+            )
+
+    start_x, cell_width, cell_gap = 196, 91, 5
+    elements = []
+    for group_index, (group_title, _, _, _) in enumerate(groups):
+        x = start_x + group_index * (cell_width + cell_gap)
+        elements.append(
+            f'<text class="heat-head" x="{x + cell_width / 2:.1f}" y="24" '
+            f'text-anchor="middle">{html.escape(group_title[:2])}</text>'
+        )
+    for row_index, row in enumerate(visible, 1):
+        y = 38 + (row_index - 1) * 32
+        full_name = html.escape(str(row["display_name"]))
+        name = html.escape(_chart_label(row["display_name"]))
+        elements.append(
+            f'<text class="heat-player" x="182" y="{y + 18}" text-anchor="end">'
+            f'{row_index}. {name}</text>'
+        )
+        for group_index, (group_title, _, color, _) in enumerate(groups):
+            score = group_scores[(str(row["player_id"]), group_title)]
+            x = start_x + group_index * (cell_width + cell_gap)
+            opacity = 0.12 + score / 100 * 0.78
+            text_class = "heat-score heat-light" if score >= 62 else "heat-score"
+            elements.append(
+                f'<rect x="{x}" y="{y}" width="{cell_width}" height="25" rx="5" '
+                f'fill="{color}" opacity="{opacity:.2f}"><title>{full_name} · {group_title}百分位 {score}</title></rect>'
+                f'<text class="{text_class}" x="{x + cell_width / 2:.1f}" y="{y + 18}" '
+                f'text-anchor="middle">{score}</text>'
+            )
+    height = 48 + len(visible) * 32
+    return (
+        f'<svg class="specialty-heatmap" data-chart="specialty-heatmap" viewBox="0 0 700 {height}" '
+        'role="img" aria-label="综合榜前十名五维专项百分位热力图">'
+        f'{"".join(elements)}</svg>'
+    )
+
+
+def _category_cards(rows: list[dict[str, object]]) -> str:
+    groups = _specialty_groups()
     group_html = []
-    for group_index, (group_title, description, metrics) in enumerate(groups, 1):
+    for group_index, (group_title, description, color, metrics) in enumerate(groups, 1):
         cards = []
         for title, key, formatter, descending in metrics:
-            if descending:
-                ordered = sorted(
-                    rows,
-                    key=lambda row: (float(row[key]), int(row["games"])),
-                    reverse=True,
-                )[:10]
-            else:
-                ordered = sorted(
-                    rows,
-                    key=lambda row: (float(row[key]), -int(row["games"])),
-                )[:10]
+            ordered = _ordered_metric_rows(rows, key, descending, 10)
+            values = [float(row[key]) for row in ordered]
+            low, high = (min(values), max(values)) if values else (0.0, 0.0)
             items = "".join(
-                '<li><span class="cat-rank">{rank}</span><span class="cat-name">{name}</span>'
+                '<li style="--bar:{bar:.1f}%;--accent:{color}"><span class="cat-fill"></span>'
+                '<span class="cat-rank">{rank}</span><span class="cat-name">{name}</span>'
                 '<span class="cat-value">{value}</span></li>'.format(
                     rank=rank,
                     name=html.escape(str(row["display_name"])),
                     value=formatter(float(row[key])),
+                    color=color,
+                    bar=(
+                        100.0 if math.isclose(low, high) else 24.0 + 76.0 * (
+                            (float(row[key]) - low) / (high - low) if descending
+                            else (high - float(row[key])) / (high - low)
+                        )
+                    ),
                 )
                 for rank, row in enumerate(ordered, 1)
             )
@@ -314,8 +432,12 @@ def _category_cards(rows: list[dict[str, object]]) -> str:
             )
         group_html.append(
             '<article class="specialty-group">'
-            f'<div class="specialty-title"><span>{group_index:02d}</span><div><h3>{group_title}</h3>'
-            f'<p>{description}</p></div></div><div class="categories">{"".join(cards)}</div></article>'
+            f'<div class="specialty-title"><span style="background:{color}">{group_index:02d}</span>'
+            f'<div><h3>{group_title}</h3><p>{description}</p></div></div>'
+            f'<div class="specialty-visual"><div><h4>{metrics[0][0]} TOP 8</h4>'
+            f'<p>条长按当前榜内数值区间缩放，用于观察差距。</p></div>'
+            f'{_ranking_bar_svg(rows, metrics[0], color)}</div>'
+            f'<div class="categories">{"".join(cards)}</div></article>'
         )
     return "".join(group_html)
 
@@ -370,7 +492,7 @@ def _report_html(
             _percentile(metric_values["gpm"], float(row["gpm"])),
             _percentile(metric_values["kill_participation"], float(row["kill_participation"])),
             _percentile(metric_values["vision_pm"], float(row["vision_pm"])),
-            100 - _percentile(metric_values["avg_deaths"], float(row["avg_deaths"])) + 1,
+            100 - _percentile(metric_values["avg_deaths"], float(row["avg_deaths"])),
         ]
         profile_cards.append(
             '<article class="profile">'
@@ -410,14 +532,15 @@ def _report_html(
 .summary{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}}.stat{{padding:20px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(155deg,#fff,#f7f9fb)}}.stat small{{color:var(--muted)}}.stat b{{display:block;font-size:26px;margin-top:6px;color:var(--navy)}}
 .scope{{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin-top:16px}}.note{{padding:20px 22px;border-radius:12px;background:var(--soft);border-left:4px solid var(--blue)}}.note h3{{margin:0 0 8px}}.note p{{margin:5px 0;color:var(--muted)}}.quality{{border-left-color:var(--cyan)}}
 .table-wrap{{overflow:auto;border:1px solid var(--line);border-radius:12px}}table{{width:100%;border-collapse:collapse;min-width:1050px}}th{{font-size:12px;color:var(--muted);background:#f5f7fa;text-align:right;padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}}th:nth-child(2),td:nth-child(2){{text-align:left}}td{{text-align:right;padding:12px;border-bottom:1px solid #edf0f4;white-space:nowrap}}tbody tr:last-child td{{border-bottom:0}}tbody tr:hover{{background:#f7faff}}td small,.player small,.primary small{{display:block;color:var(--muted);font-size:11px}}.rank{{display:inline-grid;place-items:center;min-width:27px;height:27px;border-radius:8px;background:#edf1f5;font-weight:800}}.rank-1{{background:#f5d88e}}.rank-2{{background:#dce4ea}}.rank-3{{background:#e7c2a3}}.primary{{font-weight:800;color:var(--blue)}}.trend{{font-weight:700}}.up{{color:var(--green)}}.down{{color:var(--red)}}.flat{{color:var(--muted)}}
-.specialty-groups{{display:grid;gap:22px}}.specialty-group{{border:1px solid var(--line);border-radius:14px;padding:20px;background:#fbfcfe}}.specialty-title{{display:flex;align-items:center;gap:12px;margin-bottom:15px}}.specialty-title>span{{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:var(--navy);color:white;font-weight:900}}.specialty-title h3{{margin:0;color:var(--navy);font-size:19px}}.specialty-title p{{margin:1px 0 0;color:var(--muted);font-size:12px}}.categories{{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}}.category{{border:1px solid var(--line);border-radius:10px;padding:14px;background:white}}.category h4{{margin:0 0 10px;font-size:14px}}.category ol{{list-style:none;padding:0;margin:0}}.category li{{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px;padding:7px 0;border-top:1px solid #edf0f4;font-size:12px}}.cat-rank{{font-weight:800;color:var(--gold)}}.cat-name{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}.cat-value{{font-weight:700;white-space:nowrap}}
+.specialty-overview{{border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:22px;background:linear-gradient(145deg,#fff,#f5f8fc)}}.specialty-overview h3{{margin:0;color:var(--navy)}}.specialty-overview p{{margin:3px 0 10px;color:var(--muted);font-size:12px}}.specialty-heatmap{{display:block;width:100%;height:auto;max-height:390px}}.heat-head{{font-size:11px;font-weight:800;fill:#526176}}.heat-player{{font-size:11px;fill:#26364b}}.heat-score{{font-size:11px;font-weight:800;fill:#24364b;pointer-events:none}}.heat-light{{fill:white}}
+.specialty-groups{{display:grid;gap:22px}}.specialty-group{{border:1px solid var(--line);border-radius:14px;padding:20px;background:#fbfcfe}}.specialty-title{{display:flex;align-items:center;gap:12px;margin-bottom:15px}}.specialty-title>span{{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;color:white;font-weight:900}}.specialty-title h3{{margin:0;color:var(--navy);font-size:19px}}.specialty-title p{{margin:1px 0 0;color:var(--muted);font-size:12px}}.specialty-visual{{display:grid;grid-template-columns:190px 1fr;align-items:center;gap:12px;border:1px solid var(--line);border-radius:11px;padding:14px;margin-bottom:12px;background:white}}.specialty-visual h4{{margin:0;font-size:15px;color:var(--navy)}}.specialty-visual p{{margin:3px 0;color:var(--muted);font-size:11px}}.specialty-chart{{display:block;width:100%;height:auto;max-height:310px}}.specialty-track{{fill:#edf1f5}}.specialty-bar{{opacity:.9}}.specialty-label{{font-size:11px;fill:#35465b}}.specialty-value{{font-size:11px;font-weight:800;fill:#26364b}}.categories{{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}}.category{{border:1px solid var(--line);border-radius:10px;padding:14px;background:white}}.category h4{{margin:0 0 10px;font-size:14px}}.category ol{{list-style:none;padding:0;margin:0}}.category li{{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px;padding:7px 4px;border-top:1px solid #edf0f4;font-size:12px;overflow:hidden}}.cat-fill{{position:absolute;inset:2px auto 2px 0;width:var(--bar);background:var(--accent);opacity:.11;border-radius:4px}}.category li>span:not(.cat-fill){{position:relative;z-index:1}}.cat-rank{{font-weight:800;color:var(--gold)}}.cat-name{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}.cat-value{{font-weight:700;white-space:nowrap}}
 .charts{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}.chart-card{{border:1px solid var(--line);border-radius:12px;padding:16px}}.chart-card h3{{margin:0}}.chart-card p{{margin:3px 0;color:var(--muted);font-size:12px}}.chart{{width:100%;height:auto;margin-top:8px}}.axis{{stroke:#bdc8d5;stroke-width:1}}.bars rect{{fill:#2f6fed}}.points circle{{fill:#10a5a5;opacity:.78;stroke:white;stroke-width:1.5}}.chart-labels text,.axis-title{{font-size:10px;fill:#718096}}.chart-empty{{height:220px;display:grid;place-items:center;color:var(--muted)}}
 .profiles{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}}.profile{{border:1px solid var(--line);border-radius:12px;overflow:hidden}}.profile-head{{display:flex;gap:10px;padding:15px 15px 4px}}.profile-rank{{font-size:18px;font-weight:900;color:var(--gold)}}.profile h3{{margin:0}}.profile p{{margin:2px 0;color:var(--muted);font-size:11px}}.radar{{width:100%;height:160px}}.radar-grid polygon,.radar-grid line{{fill:none;stroke:#d9e1e9;stroke-width:1}}.radar-data{{fill:#2f6fed33;stroke:#2f6fed;stroke-width:2}}.radar-labels text{{font-size:10px;fill:#66758a}}.profile-metrics{{display:grid;grid-template-columns:1fr 1fr;background:var(--soft)}}.profile-metrics span{{padding:10px;border:1px solid white;color:var(--muted);font-size:10px}}.profile-metrics b{{display:block;color:var(--ink);font-size:14px}}
 .method{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}.method article{{padding:20px;border:1px solid var(--line);border-radius:12px}}.method h3{{margin-top:0}}.method ul{{margin:0;padding-left:20px;color:var(--muted)}}footer{{padding:24px 60px;background:#102a43;color:#b8cad9;display:flex;justify-content:space-between;gap:24px}}
 @media(max-width:1180px){{.categories{{grid-template-columns:repeat(3,1fr)}}}}
 @media(max-width:1000px){{.summary{{grid-template-columns:repeat(3,1fr)}}.charts,.categories{{grid-template-columns:1fr 1fr}}.profiles{{grid-template-columns:repeat(2,1fr)}}}}
-@media(max-width:680px){{.page{{width:100%;margin:0;box-shadow:none}}.cover{{padding:44px 24px;min-height:500px}}h1{{font-size:34px}}.cover-meta{{left:24px;bottom:38px;flex-direction:column;gap:8px}}.toc,.content{{padding-left:20px;padding-right:20px}}.summary,.scope,.charts,.categories,.profiles,.method{{grid-template-columns:1fr}}.specialty-group{{padding:14px}}footer{{padding:24px 20px;display:block}}}}
-@media print{{body{{background:white}}.page{{width:100%;margin:0;box-shadow:none}}.toc{{display:none}}.cover{{min-height:265mm;break-after:page}}.content{{padding:24px}}section{{break-inside:auto}}.stat,.note,.category,.chart-card,.profile,.method article{{break-inside:avoid}}.categories{{grid-template-columns:repeat(3,1fr)}}.specialty-group{{break-before:page}}.specialty-group:first-child{{break-before:auto}}.profiles{{grid-template-columns:repeat(3,1fr)}}a{{color:inherit}}}}
+@media(max-width:680px){{.page{{width:100%;margin:0;box-shadow:none}}.cover{{padding:44px 24px;min-height:500px}}h1{{font-size:34px}}.cover-meta{{left:24px;bottom:38px;flex-direction:column;gap:8px}}.toc,.content{{padding-left:20px;padding-right:20px}}.summary,.scope,.charts,.categories,.profiles,.method,.specialty-visual{{grid-template-columns:1fr}}.specialty-group,.specialty-overview{{padding:14px}}footer{{padding:24px 20px;display:block}}}}
+@media print{{body{{background:white}}.page{{width:100%;margin:0;box-shadow:none}}.toc{{display:none}}.cover{{min-height:265mm;break-after:page}}.content{{padding:24px}}section{{break-inside:auto}}.stat,.note,.category,.chart-card,.profile,.method article,.specialty-overview,.specialty-visual{{break-inside:avoid}}.categories{{grid-template-columns:repeat(3,1fr)}}.specialty-group{{break-before:page}}.specialty-group:first-child{{break-before:auto}}.profiles{{grid-template-columns:repeat(3,1fr)}}a{{color:inherit}}}}
 </style></head><body><main class="page">
 <header class="cover"><div class="eyebrow">LOL UNKNOWN MODE · OFFLINE REPORT</div><h1>{html.escape(area_name)}<br>未知模式排行榜报告</h1><p class="lead">用胜负驱动的 TrueSkill 衡量长期实力，用输出、发育、参团与视野解释玩家表现。评分与表现指标分离，避免因位置差异直接修正主排名。</p><div class="cover-meta"><span>大区<b>{html.escape(area_name)} · {html.escape(area_network)}</b></span><span>数据期间<b>{_date(summary["first_match"])} — {_date(summary["last_match"])}</b></span><span>生成时间<b>{generated.astimezone().strftime("%Y-%m-%d %H:%M")}</b></span></div></header>
 <nav class="toc"><a href="#overview">01 数据摘要</a><a href="#ranking">02 综合排行</a><a href="#categories">03 专项榜单</a><a href="#insights">04 分布与趋势</a><a href="#players">05 顶尖玩家</a><a href="#method">说明</a></nav>
@@ -426,7 +549,7 @@ def _report_html(
 <article class="stat"><small>收录对局</small><b>{int(summary["matches"]):,}</b></article><article class="stat"><small>观测玩家</small><b>{all_player_count:,}</b></article><article class="stat"><small>正式入榜</small><b>{len(rows):,}</b></article><article class="stat"><small>参赛记录</small><b>{int(summary["participants"]):,}</b></article><article class="stat"><small>最低场次</small><b>{min_games}</b></article></div>
 <div class="scope"><article class="note"><h3>统计范围</h3><p>Queue ID：{html.escape(queue_text)}</p><p>时间：{_date(summary["first_match"], True)} 至 {_date(summary["last_match"], True)}</p><p>主表展示前 {top_n} 名，完整排名见附带 CSV。</p></article><article class="note quality"><h3>数据质量</h3><p>{html.escape(warning_html)}</p><p>{insufficient} 名玩家因不足 {min_games} 场未进入正式榜单。</p><p>重复批次与重复对局在导入时去重。</p></article></div></section>
 <section id="ranking"><div class="section-head"><div><h2>02 综合排行</h2><p>主顺序为 TrueSkill 保守分 μ - 3σ；近10场仅作状态解释。</p></div></div><div class="table-wrap"><table><thead><tr><th>#</th><th>玩家</th><th>保守分</th><th>场次</th><th>胜-负</th><th>胜率</th><th>KDA</th><th>参团率</th><th>DPM</th><th>近期胜率</th><th>近10场评分</th></tr></thead><tbody>{''.join(table_rows) if table_rows else '<tr><td colspan="11">暂无达到入榜门槛的玩家</td></tr>'}</tbody></table></div></section>
-<section id="categories"><div class="section-head"><div><h2>03 专项榜单</h2><p>五类共 25 项指标，每项展示前 10 名；用于解释玩家特点，不反向修正综合评分。</p></div></div><div class="specialty-groups">{_category_cards(rows)}</div></section>
+<section id="categories"><div class="section-head"><div><h2>03 专项榜单</h2><p>先看五维热力图与核心指标条形图，再查看 25 项 TOP 10 明细；所有表现指标均不反向修正综合评分。</p></div></div><article class="specialty-overview"><h3>综合榜前 10 · 五维能力热力图</h3><p>数字是该玩家在全部入榜玩家中的组内平均百分位，颜色越深表示相对表现越突出。</p>{_specialty_heatmap_svg(rows)}</article><div class="specialty-groups">{_category_cards(rows)}</div></section>
 <section id="insights"><div class="section-head"><div><h2>04 分布与趋势</h2><p>从分布、相关关系和活跃日期三个角度检查榜单。</p></div></div><div class="charts"><article class="chart-card"><h3>保守分分布</h3><p>看玩家是否形成明显梯队。</p>{_histogram_svg([float(row["skill_score"]) for row in rows])}</article><article class="chart-card"><h3>输出与胜率</h3><p>点位仅表示相关性，不表示因果。</p>{_scatter_svg(rows)}</article><article class="chart-card"><h3>近期对局量</h3><p>最多展示最近14个有数据的日期。</p>{_volume_svg(day_counts)}</article></div></section>
 <section id="players"><div class="section-head"><div><h2>05 顶尖玩家速览</h2><p>雷达图表示入榜玩家中的指标百分位，不是原始数值。</p></div></div><div class="profiles">{''.join(profile_cards) if profile_cards else '<p>暂无玩家画像。</p>'}</div></section>
 <section id="method"><div class="section-head"><div><h2>方法与解读边界</h2><p>报告的可信度来自可重建、可校验和明确的统计口径。</p></div></div><div class="method"><article><h3>排名规则</h3><ul><li>按对局时间顺序重放 TrueSkill。</li><li>评分只使用队伍组成和胜负。</li><li>主榜展示保守分 μ - 3σ。</li><li>近10场评分变化是短期状态，不是独立评级。</li></ul></article><article><h3>指标边界</h3><ul><li>KDA = (击杀 + 助攻) / max(死亡, 1)。</li><li>DPM、GPM、CSPM、视野和控制均按对局时长归一化。</li><li>稳定指数使用原指标 ÷ (1 + 变异系数)，同时考虑水平和波动。</li><li>团队占比按每场本队总量计算后取平均；并列第一均计入第一场次。</li><li>不同位置存在天然指标差异，专项榜不等于综合实力。</li><li>各大区独立评分，不做严格的跨区比较。</li></ul></article></div></section>
@@ -649,7 +772,7 @@ def generate_report(
     )
 
     manifest = {
-        "report_version": "1.1",
+        "report_version": "1.2",
         "generated_at": generated.isoformat(timespec="seconds"),
         "area": {"id": area.id, "name": area.name, "network": area.network, "code": area.code},
         "filters": {"min_games": min_games, "top_n_in_html": top_n, "queue_ids": queue_ids},
